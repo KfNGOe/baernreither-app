@@ -8,8 +8,8 @@ var uebersicht_html = '' ;
 
 // Creating a window with a document
 let dom_temp_str = fs.readFileSync("assets/txt/dom.txt", 'utf8');
-let index_scripts = fs.readFileSync("assets/txt/partials/index/index_scripts.txt", 'utf8');
-dom_temp_str = dom_temp_str.concat(index_scripts) ;
+let uebersicht_scripts = fs.readFileSync("assets/txt/partials/uebersicht/uebersicht_scripts.txt", 'utf8');
+dom_temp_str = dom_temp_str.concat(uebersicht_scripts) ;
 const dom = new JSDOM (dom_temp_str) ;
 
 // Importing the jquery and providing it
@@ -21,6 +21,10 @@ var head_str = fs.readFileSync("assets/txt/partials/head.txt", 'utf8');
 var head = $.parseHTML(head_str) ;
 $('html').find('head').append(head) ;
 //build scripts
+
+//timeline
+$('html').find('head').append('<link title="timeline-styles" rel="stylesheet" href="https://cdn.knightlab.com/libs/timeline3/latest/css/timeline.css">') ;
+
 $('html').find('head').append('<script src="https://code.jquery.com/jquery-3.7.1.js" integrity="sha256-eKhayi8LEQwp4NKxN+CfCh+3qOVUtJn3QNZ0TciWLP4=" crossorigin="anonymous"></script>') ;
 $('html').find('head').append('<script src="https://code.jquery.com/ui/1.13.2/jquery-ui.js" integrity="sha256-xLD7nhI62fcsEZK2/v8LsBcb4lG7dgULkuXoXB/j91c=" crossorigin="anonymous"></script>') ;
 

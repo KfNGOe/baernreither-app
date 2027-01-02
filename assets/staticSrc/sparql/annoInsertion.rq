@@ -12,50 +12,76 @@ CONSTRUCT {
         a kfngoeo:AnnoInsertion ;
         rdfs:label "Annotation level of insertion"@en ;
         kfngoeo:hasTarget [
-            kfngoeo:hasSource ?title_target ;
+            kfngoeo:hasSource ?title_target ;   #source is the short title of the TEI file e.g. Bae_MF_1
             kfngoeo:hasSelector [
                 a kfngoeo:TextPositionSelector ;
-                kfngoeo:start ?start_nr ;
-                kfngoeo:end ?end_nr ;
+                kfngoeo:start ?start_nr ;       #position of the addSpan element with type=insertion
+                kfngoeo:end ?end_nr ;           #position of the anchor element referenced by addSpan's spanTo
             ] 
         ] ;
-        #no annotation body               
+        kfngoeo:hasBody [        
+            a kfngoeo:TextualBody ;
+            kfngoeo:hasSource ?title_body ;     #source is the short title of the TEI file containing the app element
+            kfngoeo:hasSelector ?start_nr_body ; #position of the app element (type=insertion) that follows the body anchor
+        ] ;                     
     .
 }
 WHERE {
-    ?s_tei a kfngoeo:StartTag ;
-           kfngoeo:elementName tei:TEI ;
-           kfngoeo:elementPos ?o_pos_tei ;
-    .
-    BIND(SUBSTR(?o_pos_tei,1,strlen(?o_pos_tei)-2) AS ?title_short)
-    BIND(?title_short AS ?title_target)
+    #TARGET: tei:addSpan element with type=insertion defines the start of the inserted span
     ?s_insert
         a kfngoeo:StartTag ;
         kfngoeo:elementName tei:addSpan ;
-        kfngoeo:hasAttr [
-            kfngoeo:attrName "spanTo" ;
-            kfngoeo:attrValue ?o_span_ins ;
-        ] ;
         kfngoeo:hasAttr [
             kfngoeo:attrName "type" ;
             kfngoeo:attrValue "insertion" ;
         ] ;
         kfngoeo:hasAttr [
-            kfngoeo:attrName "xml:id" ;
-            kfngoeo:attrValue ?o_xmlid_ins ;
+            kfngoeo:attrName "spanTo" ;
+            kfngoeo:attrValue ?o_span_to ;
         ] ;
-        kfngoeo:elementPos ?o_pos_ins ;
+        kfngoeo:hasAttr [
+            kfngoeo:attrName "xml:id" ;
+            kfngoeo:attrValue ?o_addspan_xmlid ;
+        ] ;
+        kfngoeo:elementPos ?o_pos_insert ;
     .
-    BIND (IF(BOUND(?s_insert), URI(CONCAT("https://github.com/KfNGOe/kfngoei/", STRUUID())), ?nothing) AS ?s_anno)
-    BIND(STRAFTER(?o_span_ins,'#') AS ?o_span)
-    BIND(xsd:integer(SUBSTR(?o_pos_ins,strlen(?title_short)+2)) AS ?start_nr)    
-    ?s_anchor a kfngoeo:StartTag ;
-              kfngoeo:elementName tei:anchor ;
-              kfngoeo:hasAttr [
-				kfngoeo:attrName "xml:id" ;
-				kfngoeo:attrValue ?o_span ;
-			] ;
-   			kfngoeo:elementPos ?o_pos_anch ;
-	.
-    BIND(xsd:integer(SUBSTR(?o_pos_anch,strlen(?title_short)+2)) AS ?end_nr)
+    BIND(REPLACE(?o_pos_insert, "(_[^_]+$)", "") AS ?title_target)
+    BIND(STRAFTER(?o_span_to, '#') AS ?o_span_id)
+    BIND(xsd:integer(SUBSTR(?o_pos_insert, strlen(?title_target)+2)) AS ?start_nr)
+
+    #TARGET end: anchor element whose xml:id matches addSpan's spanTo defines the end of the span
+    ?s_anchor_target
+        a kfngoeo:StartTag ;
+        kfngoeo:elementName tei:anchor ;
+        kfngoeo:hasAttr [
+            kfngoeo:attrName "xml:id" ;
+            kfngoeo:attrValue ?o_span_id ;
+        ] ;
+        kfngoeo:elementPos ?o_pos_anchor_target ;
+    .
+    FILTER(STRSTARTS(?o_pos_anchor_target, ?title_target))
+    BIND(xsd:integer(SUBSTR(?o_pos_anchor_target, strlen(?title_target)+2)) AS ?end_nr)
+
+    #BODY: tei:app element with type=insertion, linked to the target via app.from = "#<addSpan.xml:id>"
+    #      title_body and start_nr_body are derived directly from the app element's position
+    ?s_app
+        a kfngoeo:StartTag ;
+        kfngoeo:elementName tei:app ;
+        kfngoeo:hasAttr [
+            kfngoeo:attrName "type" ;
+            kfngoeo:attrValue "insertion" ;
+        ] ;
+        kfngoeo:hasAttr [
+            kfngoeo:attrName "from" ;
+            kfngoeo:attrValue ?o_app_from ;
+        ] ;
+        kfngoeo:elementPos ?o_pos_app ;
+    .
+    FILTER(STRAFTER(?o_app_from, '#') = ?o_addspan_xmlid)
+    BIND(REPLACE(?o_pos_app, "(_[^_]+$)", "") AS ?title_body)
+    BIND(xsd:integer(SUBSTR(?o_pos_app, strlen(?title_body)+2)) AS ?start_nr_body)
+
+    OPTIONAL {
+        BIND(IF(BOUND(?s_insert), URI(CONCAT("https://github.com/KfNGOe/kfngoei/", STRUUID())), ?nothing) AS ?s_anno)
+    }
 }

@@ -1,6 +1,8 @@
 var text_mdata_in ;
 var textComp_mdata_in ;
 var annoTextCompData_in ;
+var annoInsertionData_in ;
+var annoInsertData_in ;
 var regPersonData_in ;
 var regIndexData_in ;
 var textsAllData = {};
@@ -39,6 +41,18 @@ const sleepUntil = async (f, timeoutMs) => {
   }
 
 synFinishedHook = function(num){} ;
+
+//extract diaryEntry/chapter title+id pairs from a loaded work's HTML string
+function getDiaryEntries(workTitle) {
+	let entries = [] ;
+	let $parsed = $( $.parseHTML( textsAllData[workTitle] ) ) ;
+	let $items = $parsed.filter('div.diaryEntry, div.chapter') ;
+	if($items.length === 0) { $items = $parsed.find('div.diaryEntry, div.chapter') ; }
+	$items.each(function() {
+		entries.push({ title: $(this).attr('title'), id: $(this).attr('id') }) ;
+	}) ;
+	return entries ;
+}
 
 //page scroll event
 function onContainerScroll(boxSide) {
@@ -348,6 +362,8 @@ window.displayDiplText = function(boxSide) {
 
 	$('div#box-' + boxSide + ' span[id*="note"].note').hide();
 
+	$('div#box-' + boxSide + ' a.insertion, div#box-' + boxSide + ' a.insert').hide();
+
 	console.log( "display Dipl text!" ) ;
 } ;
 //display Full text
@@ -362,6 +378,9 @@ window.displayFullText = function(boxSide) {
 	$('div#box-' + boxSide + ' .del').hide();
 
 	$('div#box-' + boxSide + ' span[id*="note"].note').hide();
+
+	$('div#box-' + boxSide + ' a.start.insertion, div#box-' + boxSide + ' a.start.insert').show();
+	$('div#box-' + boxSide + ' a.move.insertion, div#box-' + boxSide + ' a.move.insert').show();
 	
 	console.log( "display Full text!" ) ;
 } ;
@@ -427,6 +446,139 @@ window.displayAnchorsSpans = function(classname) {
 	}) ;
 	console.log( "display anchors and spans right done" ) ;	
 } ;
+
+//apply insertion annotations: move the html block [start_target..end_target] to after start_body
+window.applyInsertionAnnotations = function(annoData, boxSide) {
+	let container = $('div#box-' + boxSide + ' div.auswahl-content div.col-12') ;
+	let workTitle = getWork(boxSide) ;
+	if (!workTitle) return ;
+
+	// build sorted list of all positioned elements: ID format is {prefix}_{workTitle}_{posNum}
+	let escaped = workTitle.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&') ;
+	let posRegex = new RegExp('_' + escaped + '_(\\d+)$') ;
+	let positioned = [] ;
+	container.find('[id]').each(function() {
+		let m = this.id.match(posRegex) ;
+		if (m) positioned.push({ pos: parseInt(m[1]), el: this }) ;
+	}) ;
+	positioned.sort((a, b) => a.pos - b.pos) ;
+
+	// lift an element to its nearest <p> ancestor; if not inside a <p> use the element itself
+	// (e.g. rdg spans that are direct children of div.diaryEntry)
+	function toBlock(el) {
+		let $p = $(el).closest('p') ;
+		return $p.length ? $p : $(el) ;
+	}
+
+	// collect annotation triples from DOM markers (a.start.insertion and a.start.insert)
+	let annotations = [] ;
+	container.find('a.start.insertion, a.start.insert').each(function() {
+		let startId = this.id ;
+		let mStart = startId.match(posRegex) ;
+		if (!mStart) return ;
+		let startPos = parseInt(mStart[1]) ;
+
+		let bodyId = (this.getAttribute('href') || '').replace(/^#/, '') ;
+		let mBody = bodyId.match(posRegex) ;
+		if (!mBody) return ;
+		let bodyPos = parseInt(mBody[1]) ;
+
+		let $endAnchor = container.find('a.end.insertion[href="#' + startId + '"], a.end.insert[href="#' + startId + '"]') ;
+		if (!$endAnchor.length) return ;
+		let mEnd = $endAnchor[0].id.match(posRegex) ;
+		if (!mEnd) return ;
+		let endPos = parseInt(mEnd[1]) ;
+
+		annotations.push({ startPos, endPos, bodyPos, startId }) ;
+	}) ;
+
+	annotations.forEach(function(anno) {
+		let startPos = anno.startPos ;
+		let endPos   = anno.endPos ;
+		let bodyPos  = anno.bodyPos ;
+
+		// bodyPos must be outside the target range
+		if (bodyPos > startPos && bodyPos <= endPos) {
+			console.warn('applyInsertionAnnotations: bodyPos inside target range, skipping', startPos, endPos, bodyPos) ;
+			return ;
+		}
+
+		// first element with pos >= startPos
+		let startItem = positioned.find(p => p.pos >= startPos) ;
+		// last element with pos <= endPos
+		let endItem   = [...positioned].reverse().find(p => p.pos <= endPos) ;
+		// last element with pos <= bodyPos — insert the moved blocks after this
+		let bodyItem  = [...positioned].reverse().find(p => p.pos <= bodyPos) ;
+
+		if (!startItem || !endItem || !bodyItem) {
+			console.warn('applyInsertionAnnotations: reference elements not found', startPos, endPos, bodyPos) ;
+			return ;
+		}
+
+		let $startBlock = toBlock(startItem.el) ;
+		let $endBlock   = toBlock(endItem.el) ;
+		let $bodyBlock  = toBlock(bodyItem.el) ;
+
+		let $toMove ;
+		if (!$startBlock.parent().is($endBlock.parent())) {
+			// cross-parent: collect only the <p>-level blocks for elements strictly in range,
+			// skipping pb/pageLocator spans so page order is preserved
+			let seen = new Set() ;
+			let pBlocks = [] ;
+			positioned.forEach(function(item) {
+				if (item.pos >= startPos && item.pos <= endPos) {
+					if ($(item.el).is('span.pb, span.pageLocator, a.insertion, a.insert')) return ;
+					if ($(item.el).closest('span.pb, span.pageLocator').length) return ;
+					let $block = toBlock(item.el) ;
+					if (!seen.has($block[0])) {
+						seen.add($block[0]) ;
+						pBlocks.push($block[0]) ;
+					}
+				}
+			}) ;
+			if (pBlocks.length === 0) return ;
+			$toMove = $(pBlocks) ;
+		} else {
+			// same parent: collect sibling blocks from startBlock to endBlock,
+			// excluding pb/pageLocator so page order is preserved
+			let siblings  = $startBlock.parent().children().toArray() ;
+			let startIdx  = siblings.indexOf($startBlock[0]) ;
+			let endIdx    = siblings.indexOf($endBlock[0]) ;
+
+			if (startIdx < 0 || endIdx < 0 || startIdx > endIdx) {
+				console.warn('applyInsertionAnnotations: invalid block range', startPos, endPos) ;
+				return ;
+			}
+			$toMove = $(siblings.slice(startIdx, endIdx + 1)).not('span.pb, span.pageLocator, a.insertion, a.insert') ;
+		}
+
+		// Generic pb safety pass (step 1): lift any span.pb / span.pageLocator
+		// nested *inside* blocks-to-move out to before the block so they stay
+		// in place; add a <br> after each lifted pb so they display one per line
+		$toMove.each(function() {
+			let $block = $(this) ;
+			$block.find('span.pb, span.pageLocator').each(function() {
+				let $pb = $(this) ;
+				$block.before($pb) ;
+				$pb.after($('<br>')) ;
+			}) ;
+		}) ;
+		// Generic pb safety pass (step 2): remove any pb-related elements that
+		// ended up as top-level items in $toMove — e.g. a bare <a id="pb_...">
+		// sitting directly in the container without a span.pb wrapper
+		$toMove = $toMove.filter(function() {
+			return !$(this).is('span.pb, span.pageLocator, [id^="pb_"], a.insertion, a.insert') &&
+			       !$(this).closest('span.pb, span.pageLocator').length ;
+		}) ;
+		if ($toMove.length === 0) return ;
+
+		// move the blocks to after the body position marker
+		$bodyBlock.after($toMove) ;
+
+		console.log('applyInsertionAnnotations: moved', $toMove.length, 'block(s), pos', startPos + '-' + endPos, '->', bodyPos) ;
+	}) ;
+} ;
+
 //highlight search results
 window.ssMark = function() {
 	//check hash if text included
@@ -549,6 +701,12 @@ $( function() {
 		//get anno text compare data
 		filepath = './data/json/anno/anno_web/annoTextComp.json' ;
 		annoTextCompData_in = await fetchData(filepath) ;
+		//get anno insertion data
+		filepath = './data/json/anno/anno_web/annoInsertion.json' ;
+		annoInsertionData_in = await fetchData(filepath) ;
+		//get anno insert data
+		filepath = './data/json/anno/anno_web/annoInsert.json' ;
+		annoInsertData_in = await fetchData(filepath) ;		
 		//get index register data
 		filepath = './data/json/anno/register/register_index.json' ;
 		regIndexData_in = await fetchData(filepath) ;		
@@ -561,11 +719,11 @@ $( function() {
 		//get place register data
 		filepath = './data/json/anno/register/register_place.json' ;
 		regPlaceData_in = await fetchData(filepath) ;
-		
+				
 		//get text all data - loop through all texts from metadata
 		for (const result of text_mdata_in.results.bindings) {
 			let workTitle = result.title.short;
-			filepath = './data/txt/text/' + workTitle + '_all_html.txt';
+			filepath = './data/txt/text/all/' + workTitle + '_all_html.txt';
 			let file_txt = await fetchData(filepath);
 			textsAllData[workTitle] = file_txt;
 		}
@@ -579,18 +737,25 @@ $( function() {
 			} else {
 				dateFile = result.date ;
 			}
-			//build id
-			let id = 'scroll_nav_' + dateFile ;
-			//set years containing works
-			$( 'nav.scroll-nav li a#' + id ).addClass('back') ;
-			//build dropdown menu for works			
-			let li_left = '<li><a class="dropdown-item" href="#" id="' + result.title.short + '_left">' + result.title.display + '</a></li>' ;
-			let li_right = '<li><a class="dropdown-item" href="#" id="' + result.title.short + '_right">' + result.title.display + '</a></li>' ;			
-			if(result.title.short.includes('Bae_TB')) {				
+			//build dropdown menu for works
+			let li_left, li_right ;
+			if(result.title.short.includes('Bae_TB')) {
+				let entries = getDiaryEntries(result.title.short) ;
+				let entriesHtml = entries.map(e =>
+					'<li><a class="dropdown-item diary-entry-item" href="#' + e.id + '" data-work="' + result.title.short + '" data-entry-id="' + e.id + '">' + e.title + '</a></li>'
+				).join('') ;
+				li_left = '<li class="dropdown-submenu"><a class="dropdown-item" href="#" id="' + result.title.short + '_left">' + result.title.display + '</a><ul class="submenu dropdown-menu">' + entriesHtml + '</ul></li>' ;
+				li_right = '<li class="dropdown-submenu"><a class="dropdown-item" href="#" id="' + result.title.short + '_right">' + result.title.display + '</a><ul class="submenu dropdown-menu">' + entriesHtml + '</ul></li>' ;
 				$( 'div#box-left a#TB_left' ).siblings('ul.dropdown-menu').append(li_left) ;
 				$( 'div#box-right a#TB_right' ).siblings('ul.dropdown-menu').append(li_right) ;
 			}
-			if(result.title.short.includes('Bae_MF')) {								
+			if(result.title.short.includes('Bae_MF')) {
+				let entries = getDiaryEntries(result.title.short) ;
+				let entriesHtml = entries.map(e =>
+					'<li><a class="dropdown-item diary-entry-item" href="#' + e.id + '" data-work="' + result.title.short + '" data-entry-id="' + e.id + '">' + e.title + '</a></li>'
+				).join('') ;
+				li_left = '<li class="dropdown-submenu"><a class="dropdown-item" href="#" id="' + result.title.short + '_left">' + result.title.display + '</a><ul class="submenu dropdown-menu">' + entriesHtml + '</ul></li>' ;
+				li_right = '<li class="dropdown-submenu"><a class="dropdown-item" href="#" id="' + result.title.short + '_right">' + result.title.display + '</a><ul class="submenu dropdown-menu">' + entriesHtml + '</ul></li>' ;
 				$( 'div#box-left a#MF_left' ).siblings('ul.dropdown-menu').append(li_left) ;
 				$( 'div#box-right a#MF_right' ).siblings('ul.dropdown-menu').append(li_right) ;
 			}
@@ -639,41 +804,12 @@ $( function() {
 	})() ;		
 }) ;
 
-//timebar click event
-$( 'div.synoptik-box nav.scroll-nav li a' ).on('click',function() {
-	//find box of clicked element
-	let click = $( this );
-	let parent = click.parents('div.synoptik-box').attr('id') ;
-	//get date of clicked element
-	let id = click.attr('id') ; 
-	let date = id.replace('scroll_nav_', '') ;
-	//check if another date is active
-	//if (click.hasClass('back')) {
-	//	$( 'div#' + parent + ' nav.scroll-nav li a' ).removeClass('active');
-	//	click.addClass('active');	
-	//}	
-	//group text_mdata by title short
-	let	groupedByTitle = Object.groupBy(text_mdata_in.results.bindings, ({ title }) => title.short)
-	//check box side
-	let boxSide = parent.includes('left') ? 'left' : 'right' ; 		
-	//iterate over synoptik-nav items
-	$( 'div#box-' + boxSide + ' a#TB_' + boxSide ).siblings('ul.dropdown-menu').children('li').each(function() {
-		let li = $( this ) ;
-		boxNavItems(li,date,groupedByTitle) ;		
-	}) ;
-	$( 'div#box-' + boxSide + ' a#MF_' + boxSide ).siblings('ul.dropdown-menu').children('li').each(function() {
-		let li = $( this ) ;
-		boxNavItems(li,date,groupedByTitle) ;
-	}) ;	
-
-	$( 'div#' + parent + ' nav.scroll-nav li a' ).removeClass('active');
-	click.addClass('active');
-}) ;
-
 //werke dropdown click event
-$( 'div.synoptik-box div.werke-dropdown ul.dropdown-menu' ).on('click','li',function() {	
+$( 'div.synoptik-box div.werke-dropdown ul.dropdown-menu' ).on('click','li',function() {
 	//find box of clicked element
-	let click = $( this ) ;	
+	let click = $( this ) ;
+	//skip if this li is a diary entry item (handled by separate handler)
+	if(click.children('a.diary-entry-item').length > 0) return ;
 	//check if clicked work is already active
 	if(!click.hasClass('active')) {
 		//get id
@@ -701,12 +837,52 @@ $( 'div.synoptik-box div.werke-dropdown ul.dropdown-menu' ).on('click','li',func
 		} else {
 			//set full text style
 			displayFullText(boxSide) ;
+			//apply insertion annotations (move text parts)
+			applyInsertionAnnotations(null, boxSide) ;
 		}
 		//set download link
 		setDownloadLink(workTitle,boxSide) ;		
 	}
 	//hide dropdown
 	click.parents('ul.dropdown-menu').removeClass('show') ;
+}) ;
+
+//diary entry click event
+$( 'div.synoptik-box div.werke-dropdown' ).on('click', 'a.diary-entry-item', function(e) {
+	e.preventDefault() ;
+	e.stopPropagation() ;
+	let click = $( this ) ;
+	let boxSide = click.closest('div.synoptik-box').attr('id').includes('left') ? 'left' : 'right' ;
+	let workTitle = click.data('work') ;
+	let entryId = click.data('entry-id') ;
+	//get page info
+	let groupedByTitle = Object.groupBy(text_mdata_in.results.bindings, ({ title }) => title.short) ;
+	let pageNr = groupedByTitle[workTitle][0].firstPageNr ;
+	let pageCount = text_mdata_in.results.bindings.find(item => item.title.short === workTitle).pageCount ;
+	let transType = getTransType(boxSide) ;
+	transType = transType === undefined ? 'dipl' : transType ;
+	//load work if not already loaded
+	let currentWorkId = $( 'div#box-' + boxSide + ' div.page-skip div#work_' + boxSide + ' span' ).attr('id') ;
+	if(currentWorkId !== 'work_' + boxSide + '_' + workTitle) {
+		getText(boxSide, workTitle, pageNr, pageCount, transType) ;
+		if(transType === 'dipl') {
+			displayDiplText(boxSide) ;
+		} else {
+			displayFullText(boxSide) ;
+			applyInsertionAnnotations(null, boxSide) ;
+		}
+		setDownloadLink(workTitle, boxSide) ;
+	}
+	//scroll to diary entry once content is in DOM
+	sleepUntil(() => $( 'div#box-' + boxSide + ' div.auswahl-content #' + entryId ).length > 0, 3000)
+		.then(() => {
+			let $target = $( 'div#box-' + boxSide + ' div.auswahl-content #' + entryId ) ;
+			let $container = $( 'div#auswahl-content-scroll_' + boxSide ) ;
+			$container.scrollTop($target.position().top + $container.scrollTop()) ;
+		})
+		.catch(() => console.log('diary entry not found: ' + entryId)) ;
+	//close all dropdowns
+	$( 'div#box-' + boxSide + ' div.werke-dropdown ul.dropdown-menu' ).removeClass('show') ;
 }) ;
 
 //transcription box click event
@@ -772,11 +948,15 @@ $( 'div.synoptik-box div.nav-werke li.nav-item ul.dropdown-menu' ).on('click','l
 			//check worktitle
 			if(workTitle !== undefined && workTitle !== '') {
 				if(typeNew === 'dipl') {					
+					//reload original DOM order before displaying dipl text
+					insertAllText(workTitle, boxSide) ;
 					//display dipl text
-					displayDiplText(boxSide) ;						
+					displayDiplText(boxSide) ;					
 				} else {
 					//display full text
-					displayFullText(boxSide) ;					
+					displayFullText(boxSide) ;
+					//apply insertion annotations (move text parts)
+					applyInsertionAnnotations(null, boxSide) ;
 				}
 			} else {
 				alert('Please select a work!') ;				
@@ -911,7 +1091,9 @@ $( 'div.synoptik-box div.nav-werke ul.dropdown-menu' ).on('click','li',function(
 		//check if dipl type is selected
 		if(type_this === 'dipl') {			
 			//display full text data
-			displayFullText(boxSide_this) ;			
+			displayFullText(boxSide_this) ;
+			//apply insertion annotations (move text parts)
+			applyInsertionAnnotations(null, boxSide_this) ;
 			//change trans to full text
 			setTransType(boxSide_this,'full') ;			
 		}				
@@ -933,7 +1115,9 @@ $( 'div.synoptik-box div.nav-werke ul.dropdown-menu' ).on('click','li',function(
 		//get opposite text data
 		getText(boxSide_opp, workTitle_opp, pageNr_opp, pageCount_opp, transType_opp) ;
 		//display full opposite text data
-		displayFullText(boxSide_opp) ;				
+		displayFullText(boxSide_opp) ;
+		//apply insertion annotations (move text parts)
+		applyInsertionAnnotations(null, boxSide_opp) ;
 		//hide dropdown
 		click.parents('ul.dropdown-menu').removeClass('show') ;
 		//show compare buttons

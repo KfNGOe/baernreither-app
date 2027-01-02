@@ -3,6 +3,7 @@ const jsdom = require("jsdom") ;
 const { JSDOM } = jsdom ;
 const fs = require('fs') ;
 const { groupBy } = require('core-js/actual/array/group-by') ;
+const { exit } = require("process");
 
 var pos_body = 0 ;
 var title_short = '' ;
@@ -30,15 +31,15 @@ function posNr2Str(posNr) {
 
 function groupAnnoFiles(jsonJs_anno_files) {
    let groupedBy_files = {} ;
-   groupedByStartPos = jsonJs_anno_files['annoTextComp'].results.bindings.groupBy( item => {
+   groupedByStartPos_textComp = jsonJs_anno_files['annoTextComp'].results.bindings.groupBy( item => {
       return item.start_target.value ;
    }) ;
-   groupedBy_files[Object.keys({groupedByStartPos})] = groupedByStartPos ;
+   groupedBy_files[Object.keys({groupedByStartPos_textComp})] = groupedByStartPos_textComp ;
    
-   groupedBySourceTarget = jsonJs_anno_files['annoTextComp'].results.bindings.groupBy( item => {
+   groupedBySourceTarget_textComp = jsonJs_anno_files['annoTextComp'].results.bindings.groupBy( item => {
       return item.source_target.value ;
    }) ;
-   groupedBy_files[Object.keys({groupedBySourceTarget})] = groupedBySourceTarget ;
+   groupedBy_files[Object.keys({groupedBySourceTarget_textComp})] = groupedBySourceTarget_textComp ;
    
    groupedByStartPos_addSpan = jsonJs_anno_files['annoAddSpan'].results.bindings.groupBy( item => {
       return item.start_target.value ;
@@ -74,7 +75,37 @@ function groupAnnoFiles(jsonJs_anno_files) {
       return item.source_target.value ;      
    }) ;
    groupedBy_files[Object.keys({groupedBySourceTarget_hi})] = groupedBySourceTarget_hi ;
-   
+
+   groupedByStartTarget_insertion = jsonJs_anno_files['annoInsertion'].results.bindings.groupBy( item => {
+      return item.start_target.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByStartTarget_insertion})] = groupedByStartTarget_insertion ;
+
+   groupedByEndTarget_insertion = jsonJs_anno_files['annoInsertion'].results.bindings.groupBy( item => {
+      return item.end_target.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByEndTarget_insertion})] = groupedByEndTarget_insertion ;
+
+   groupedByStartBody_insertion = jsonJs_anno_files['annoInsertion'].results.bindings.groupBy( item => {
+      return item.start_body.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByStartBody_insertion})] = groupedByStartBody_insertion ;
+
+   groupedByStartTarget_insert = jsonJs_anno_files['annoInsert'].results.bindings.groupBy( item => {
+      return item.start_target.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByStartTarget_insert})] = groupedByStartTarget_insert ;
+
+   groupedByEndTarget_insert = jsonJs_anno_files['annoInsert'].results.bindings.groupBy( item => {
+      return item.end_target.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByEndTarget_insert})] = groupedByEndTarget_insert ;
+
+   groupedByStartBody_insert = jsonJs_anno_files['annoInsert'].results.bindings.groupBy( item => {
+      return item.start_body.value ;
+   }) ;
+   groupedBy_files[Object.keys({groupedByStartBody_insert})] = groupedByStartBody_insert ;
+
    groupedByKey_person = jsonJs_anno_files['annoPerson'].results.bindings.groupBy( item => {
    return item.key.value ;
    }) ;
@@ -117,15 +148,55 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
                 }                
             }
         }) ;
-                        //BIND(xsd:integer(SUBSTR(?o_pos_ch_end,strlen(?title_short)+2)) AS ?end_nr_ch)       
+                        
     }
     //group by pos
     groupedByPos = jsonJs_in_all.results.bindings.groupBy( item => {
       return item.pos.value ;
     }) ;
+    // pre-build start/end ranges for div[@type='chapter'/'diaryEntry'], head, title[@type='short']
+    let chapterDivRanges = [] ;
+    let diaryEntryDivRanges = [] ;
+    let headRanges = [] ;
+    let shortTitleRanges = [] ;
+    {
+        let divStack = [] ;
+        let headStack = [] ;
+        let titleStack = [] ;
+        Object.keys(groupedByPos).forEach((pos) => {
+            let posItems = groupedByPos[pos] ;
+            let posNr = posStr2Nr(pos) ;
+            if (posItems[0].type.value === 'https://github.com/KfNGOe/kfngoeo#StartTag' && posItems[0].name !== undefined) {
+                if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/div') {
+                    let isChapter = posItems.some(si => si.attr !== undefined && si.attr.value === 'type' && si.val !== undefined && si.val.value === 'chapter') ;
+                    let isDiaryEntry = posItems.some(si => si.attr !== undefined && si.attr.value === 'type' && si.val !== undefined && si.val.value === 'diaryEntry') ;
+                    divStack.push({start: posNr, isChapter, isDiaryEntry}) ;
+                } else if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/head') {
+                    headStack.push({start: posNr}) ;
+                } else if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/title' &&
+                           posItems.some(si => si.attr !== undefined && si.attr.value === 'type' && si.val !== undefined && si.val.value === 'short')) {
+                    titleStack.push({start: posNr}) ;
+                }
+            } else if (posItems[0].type.value === 'https://github.com/KfNGOe/kfngoeo#EndTag' && posItems[0].name !== undefined) {
+                if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/div' && divStack.length > 0) {
+                    let range = divStack.pop() ;
+                    if (range.isChapter) { range.end = posNr ; chapterDivRanges.push(range) ; }
+                    if (range.isDiaryEntry) { range.end = posNr ; diaryEntryDivRanges.push(range) ; }
+                } else if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/head' && headStack.length > 0) {
+                    let range = headStack.pop() ;
+                    range.end = posNr ;
+                    headRanges.push(range) ;
+                } else if (posItems[0].name.value === 'http://www.tei-c.org/ns/1.0/title' && titleStack.length > 0) {
+                    let range = titleStack.pop() ;
+                    range.end = posNr ;
+                    shortTitleRanges.push(range) ;
+                }
+            }
+        }) ;
+    }
     //get grouped anno files from groupedBy_files
-   let groupedByStartPos = groupedBy_files['groupedByStartPos'] ;
-   let groupedBySourceTarget = groupedBy_files['groupedBySourceTarget'] ;
+   let groupedByStartPos_textComp = groupedBy_files['groupedByStartPos_textComp'] ;
+   let groupedBySourceTarget_textComp = groupedBy_files['groupedBySourceTarget_textComp'] ;
    let groupedByStartPos_addSpan = groupedBy_files['groupedByStartPos_addSpan'] ;
    let groupedBySourceTarget_addSpan = groupedBy_files['groupedBySourceTarget_addSpan'] ;
    let groupedBySourceTarget_choice = groupedBy_files['groupedBySourceTarget_choice'] ;
@@ -133,6 +204,12 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
    let groupedBySourceTarget_del = groupedBy_files['groupedBySourceTarget_del'] ;
    let groupedBySourceTarget_date = groupedBy_files['groupedBySourceTarget_date'] ;
    let groupedBySourceTarget_hi = groupedBy_files['groupedBySourceTarget_hi'] ;
+   let groupedByStartTarget_insertion = groupedBy_files['groupedByStartTarget_insertion'] ;
+   let groupedByEndTarget_insertion = groupedBy_files['groupedByEndTarget_insertion'] ;
+   let groupedByStartBody_insertion = groupedBy_files['groupedByStartBody_insertion'] ;
+   let groupedByStartTarget_insert = groupedBy_files['groupedByStartTarget_insert'] ;
+   let groupedByEndTarget_insert = groupedBy_files['groupedByEndTarget_insert'] ;
+   let groupedByStartBody_insert = groupedBy_files['groupedByStartBody_insert'] ;
    let groupedByKey_person = groupedBy_files['groupedByKey_person'] ;
    let groupedByKey_place = groupedBy_files['groupedByKey_place'] ;
    let groupedByStartPos_index = groupedBy_files['groupedByStartPos_index'] ;
@@ -235,28 +312,74 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
                      html_str = html_str.concat('</span><br>') ;
                      break ;                  
                   case 'http://www.tei-c.org/ns/1.0/addSpan':
+                     //check if addSpan is of type insertion or insert
+                     if (groupedByStartTarget_insertion[posStr2Nr(key)] !== undefined) {
+                        //check if in right work
+                        let item_anno = {} ;
+                        let item_anno_arr_insertion = groupedByStartTarget_insertion[posStr2Nr(key)] ;
+                        groupedBySourceTarget_pos_insertion = item_anno_arr_insertion.groupBy( item => {
+                           return item.source_target.value ;
+                        }) ;
+                        if (groupedBySourceTarget_pos_insertion[title_short] !== undefined) {                           
+                           //type insertion
+                           item_anno = groupedBySourceTarget_pos_insertion[title_short][0] ;
+                           //set class
+                           classNames = classNames.concat('addSpan start insertion') ;
+                           //set href
+                           href = "insert_" + item_anno.source_body.value + '_' + item_anno.start_body.value ;
+                           //set id
+                           id = 'insert_' + key ;
+                           //concatenate html string
+                           html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/right-arrow_grey.png" title="click"></a>') ;                           
+                        }
+                     } else if (groupedByStartTarget_insert[posStr2Nr(key)] !== undefined) {
+                        //check if in right work
+                        let item_anno = {} ;
+                        let item_anno_arr_insert = groupedByStartTarget_insert[posStr2Nr(key)] ;
+                        groupedBySourceTarget_pos_insert = item_anno_arr_insert.groupBy( item => {
+                           return item.source_target.value ;
+                        }) ;
+                        if (groupedBySourceTarget_pos_insert[title_short] !== undefined) {                           
+                           //type insert
+                           item_anno = groupedBySourceTarget_pos_insert[title_short][0] ;
+                           //set class
+                           classNames = classNames.concat('addSpan start insert') ;
+                           //set href
+                           href = "insert_" + item_anno.source_body.value + '_' + item_anno.start_body.value ;
+                           //set id
+                           id = 'insert_' + key ;
+                           //concatenate html string
+                           html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/right-arrow_grey.png" title="click"></a>') ;                           
+                        }
+                     } else {
+                        console.log('key = ', key, ' not in annoInsertion or annoInsert') ;
+                        log_data = log_data.concat('key = ', key, ' not in annoInsertion or annoInsert\n') ;
+                     }
                      break ;                  
                   case 'http://www.tei-c.org/ns/1.0/anchor':                     
-                     if (groupedByStartPos[posStr2Nr(key)] !== undefined) {                        
+                     let hit_flag = false ;
+                     //check if key is in annoTextComp
+                     if (groupedByStartPos_textComp[posStr2Nr(key)] !== undefined) {
                         //check target source
-                        let item_anno_arr = groupedByStartPos[posStr2Nr(key)] ;
-                        let item_anno = {} ;                        
+                        let item_anno_arr = groupedByStartPos_textComp[posStr2Nr(key)] ;
+                        let item_anno = {} ;
                         groupedBySourceTarget_pos = item_anno_arr.groupBy( item => {
                            return item.source_target.value ;
                         }) ;
                         //get right target
                         if (groupedBySourceTarget_pos[title_short] !== undefined) {
-                           item_anno = groupedBySourceTarget_pos[title_short][0] ;                           
+                           hit_flag = true ;
+                           item_anno = groupedBySourceTarget_pos[title_short][0] ;
                            //check status and set class
                            switch(item_anno.status.value) {
                               case 'equal':
-                                 classNames = classNames.concat('anchor comp-span-equal') ;                                  
+                                 classNames = classNames.concat('anchor comp-span-equal') ;
                                  break ;
                               case 'notEqual':
-                                 classNames = classNames.concat('anchor comp-span-inequal') ;                                 
+                                 classNames = classNames.concat('anchor comp-span-inequal') ;
                                  break ;
                               case 'missing':
-                                 classNames = classNames.concat('anchor comp-span-not') ;                                 
+                                 classNames = classNames.concat('anchor comp-span-not') ;
                                  break ;
                               default:
                                  break ;
@@ -266,16 +389,105 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
                            //set id
                            id = 'comp_' + key ;
                            //concatenate html string
-                           html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/anchor.png" title="click"></a>') ;                                                   
-                        } else {
-                           console.log('source target = ', title_short, ' not in anno items at pos = ', key) ; 
-                           //save log data
-                           log_data = log_data.concat('source target = ', title_short, ' not in anno items at pos = ', key, '\n') ;
-                        }                        
-                     } else {
-                        console.log('key = ', key, ' not in annoTextComp') ;
-                        //save log data
-                        log_data = log_data.concat('key = ', key, ' not in annoTextComp\n') ;
+                           html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/anchor.png" title="click"></a>') ;
+                        } 
+                     }
+                     if (!hit_flag) {
+                        //check if key is end pos in annoInsertion   
+                        if (groupedByEndTarget_insertion[posStr2Nr(key)] !== undefined) {
+                           //check if in right work
+                           let item_anno_arr_insertion = groupedByEndTarget_insertion[posStr2Nr(key)] ;
+                           groupedBySourceTarget_pos_insertion = item_anno_arr_insertion.groupBy( item => {
+                              return item.source_target.value ;
+                           }) ;
+                           if (groupedBySourceTarget_pos_insertion[title_short] !== undefined) {
+                              hit_flag = true ;
+                              //type insertion
+                              let item_anno = groupedBySourceTarget_pos_insertion[title_short][0] ;
+                              //set class
+                              classNames = classNames.concat('anchor end insertion') ;
+                              //set href
+                              href = "insert_" + item_anno.source_target.value + '_' + item_anno.start_target.value ;
+                              //set id
+                              id = 'insert_' + key ;
+                              //concatenate html string
+                              html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"></a>') ;
+                           }
+                        }  
+                     }
+                     if (!hit_flag) {
+                        //check if key is end pos in annoInsert
+                        if (groupedByEndTarget_insert[posStr2Nr(key)] !== undefined) {
+                           //check if in right work
+                           let item_anno_arr_insert = groupedByEndTarget_insert[posStr2Nr(key)] ;
+                           groupedBySourceTarget_pos_insert = item_anno_arr_insert.groupBy( item => {
+                              return item.source_target.value ;
+                           }) ;
+                           if (groupedBySourceTarget_pos_insert[title_short] !== undefined) {
+                              hit_flag = true ;
+                              //type insert
+                              let item_anno = groupedBySourceTarget_pos_insert[title_short][0] ;
+                              //set class
+                              classNames = classNames.concat('anchor end insert') ;
+                              //set href
+                              href = "insert_" + item_anno.source_target.value + '_' + item_anno.start_target.value ;
+                              //set id
+                              id = 'insert_' + key ;
+                              //concatenate html string
+                              html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"></a>') ;
+                           }
+                        }
+                     }
+                     if (!hit_flag) {
+                        //check if key is in groupedByStartBody_insertion or groupedByStartBody_insert
+                        //key is key of anchor, in anno insertion/insert start body pos. is of app -> add +1 to key for key of app
+                        key = posNr2Str(posStr2Nr(key) + 1) ;
+                        if (groupedByStartBody_insertion[posStr2Nr(key)] !== undefined) {
+                           //check if in right work
+                           let item_anno_arr_insertion = groupedByStartBody_insertion[posStr2Nr(key)] ;
+                           groupedBySourceTarget_pos_insertion = item_anno_arr_insertion.groupBy( item => {
+                              return item.source_target.value ;
+                           }) ;
+                           if (groupedBySourceTarget_pos_insertion[title_short] !== undefined) {
+                              hit_flag = true ;
+                              //type insertion
+                              let item_anno = groupedBySourceTarget_pos_insertion[title_short][0] ;
+                              //set class
+                              classNames = classNames.concat('anchor move insertion') ;
+                              //set href
+                              href = "insert_" + item_anno.source_target.value + '_' + item_anno.start_target.value ;
+                              //set id
+                              id = 'insert_' + key ;
+                              //concatenate html string
+                              html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/target.png" title="click"></a>') ;
+                           }
+                        }
+                     }
+                     if (!hit_flag) {
+                        if (groupedByStartBody_insert[posStr2Nr(key)] !== undefined) {
+                           //check if in right work
+                           let item_anno_arr_insert = groupedByStartBody_insert[posStr2Nr(key)] ;
+                           groupedBySourceTarget_pos_insert = item_anno_arr_insert.groupBy( item => {
+                              return item.source_target.value ;
+                           }) ;
+                           if (groupedBySourceTarget_pos_insert[title_short] !== undefined) {
+                              hit_flag = true ;
+                              //type insert
+                              let item_anno = groupedBySourceTarget_pos_insert[title_short][0] ;
+                              //set class
+                              classNames = classNames.concat('anchor move insert') ;
+                              //set href
+                              href = "insert_" + item_anno.source_target.value + '_' + item_anno.start_target.value ;
+                              //set id
+                              id = 'insert_' + key ;
+                              //concatenate html string
+                              html_str = html_str.concat('<a class="' + classNames + '" href="#' + href + '" id="' + id + '" style="display: none"><img src="images/target.png" title="click"></a>') ;
+                           }
+                        }
+                     }
+                     if (!hit_flag) {
+                        console.log('key = ', key, ' not in annoTextComp, in annoInsertion, or in annoInsert') ;
+                        log_data = log_data.concat('key = ', key, ' not in annoTextComp, in annoInsertion, or in annoInsert\n') ;
                      }
                      break ;
                   case 'http://www.tei-c.org/ns/1.0/index':                     
@@ -404,6 +616,23 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
                      id = 'ref_' + key ;
                      html_str = html_str.concat('<a class="' + classNames + '" href="' + href + '" id="' + id + '" target="_blank">') ;
                      break
+                  case 'http://www.tei-c.org/ns/1.0/date':
+                     // check if date[@type='diaryEntry'] inside head inside div[@type='diaryEntry']
+                     if (item.some(si => si.attr !== undefined && si.attr.value === 'type' && si.val !== undefined && si.val.value === 'diaryEntry')) {
+                        let datePosNr = posStr2Nr(key) ;
+                        let matchingHead = headRanges.find(r => r.start < datePosNr && datePosNr < r.end) ;
+                        if (matchingHead !== undefined) {
+                           let matchingDiv = diaryEntryDivRanges.find(r => r.start < matchingHead.start && matchingHead.end < r.end) ;
+                           if (matchingDiv !== undefined) {
+                              let whenItem = item.find(si => si.attr !== undefined && si.attr.value === 'when') ;
+                              if (whenItem !== undefined) {
+                                 let div_id = 'div_' + posNr2Str(matchingDiv.start) ;
+                                 html_str = html_str.replace('title="" id="' + div_id + '"', 'title="' + whenItem.val.value + '" id="' + div_id + '"') ;
+                              }
+                           }
+                        }
+                     }
+                     break ;
                      /*
                   case 'http://www.tei-c.org/ns/1.0/app':
                      break ;
@@ -458,9 +687,9 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
             case 'https://github.com/KfNGOe/kfngoeo#Text':
                let hit_flag = false ;               
                //check if text is between anchor and app pos
-               if (groupedBySourceTarget[title_short] !== undefined) {
-                  let item_anno = {} ;               
-                  let item_hit = groupedBySourceTarget[title_short].find((item_source) => {
+               if (groupedBySourceTarget_textComp[title_short] !== undefined) {
+                  let item_anno = {} ;
+                  let item_hit = groupedBySourceTarget_textComp[title_short].find((item_source) => {
                      item_anno = item_source ;
                      return (+item_source.start_target.value < posStr2Nr(key)) && (posStr2Nr(key) < +item_source.end_target.value) ;
                   } ) ;
@@ -632,6 +861,21 @@ function buildAllText(jsonJs_in_all, groupedBy_files) {
                      }) ;
                   }
                }               
+               // check if text is title[@type='short'] inside head inside div[@type='chapter']
+               {
+                  let textPosNr = posStr2Nr(key) ;
+                  let matchingTitle = shortTitleRanges.find(r => r.start < textPosNr && textPosNr < r.end) ;
+                  if (matchingTitle !== undefined) {
+                     let matchingHead = headRanges.find(r => r.start < matchingTitle.start && matchingTitle.end < r.end) ;
+                     if (matchingHead !== undefined) {
+                        let matchingDiv = chapterDivRanges.find(r => r.start < matchingHead.start && matchingHead.end < r.end) ;
+                        if (matchingDiv !== undefined) {
+                           let div_id = 'div_' + posNr2Str(matchingDiv.start) ;
+                           html_str = html_str.replace('title="" id="' + div_id + '"', 'title="' + item[0].cont.value + '" id="' + div_id + '"') ;
+                        }
+                     }
+                  }
+               }
                //remove last space from classNames
                if (classNames.length > 0) {
                   classNames = classNames.substring(0, classNames.length - 1) ;
@@ -667,6 +911,8 @@ let jsonFiles = fs.readdirSync('data/json/anno/anno_web/') ;
 //iterate over anno files
 let jsonJs_anno_files = {} ;
 jsonFiles.forEach((file) => {
+   //skip non-json files (e.g. .gitkeep)
+   if (!file.endsWith('.json')) return ;
    //read anno text json files   
    let fileNamePath = 'data/json/anno/anno_web/' + file ;   
    let json_in = fs.readFileSync(fileNamePath, 'utf8') ;
@@ -683,6 +929,8 @@ groupedBy_files = groupAnnoFiles(jsonJs_anno_files) ;
 jsonFiles = fs.readdirSync('data/json/text/all/') ;
 //iterate over files all
 jsonFiles.forEach((file) => {
+   //skip non-json files (e.g. .gitkeep)
+   if (!file.endsWith('.json')) return ;
    //read text all json files
    let fileNamePath = 'data/json/text/all/' + file ;   
    let json_in = fs.readFileSync(fileNamePath, 'utf8') ;
@@ -691,7 +939,7 @@ jsonFiles.forEach((file) => {
    //build html strings   
    buildAllText(jsonJs_in_all, groupedBy_files) ;
    //write html strings to files
-   fileNamePath = 'data/txt/text/' + file.replace('.json', '_html.txt') ;    //data/txt/Bae_TB_8_all_html.txt  
+   fileNamePath = 'data/txt/text/all/' + file.replace('.json', '_html.txt') ;    //data/txt/Bae_TB_8_all_html.txt  
    fs.writeFileSync(fileNamePath, html_str ) ;  
    console.log('text data written: ', html_str.length, ' bytes')
    //convert html strings to html    

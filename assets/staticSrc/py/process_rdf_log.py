@@ -46,8 +46,8 @@ def process_rdf_and_log(rdf_dir, log_file):
         print(line, end='')
 
 # Define the RDF directory and log file
-rdf_directory = "/home/rh/github/dev-baernreither-app/data/ttl/text"
-log_file_path = "/home/rh/github/dev-baernreither-app/data/txt/log/text/log_text.txt"
+rdf_directory = "/home/rh/github/baernreither-app/data/ttl/text/all"
+log_file_path = "/home/rh/github/baernreither-app/data/txt/log/text/log_text.txt"
 
 # Process the RDF files and log file
 process_rdf_and_log(rdf_directory, log_file_path)

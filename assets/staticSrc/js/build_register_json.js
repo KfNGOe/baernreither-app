@@ -436,6 +436,8 @@ let jsonFiles = fs.readdirSync('data/json/text/all/') ;
 let groupedAll_files = {} ;
 //iterate over dipl files
 jsonFiles.forEach((file) => {   
+   //skip non-json files (e.g. .gitkeep)
+   if (!file.endsWith('.json')) return ;
    //read text all json files   
     let fileNamePath = 'data/json/text/all/' + file ;   
     let json_in = fs.readFileSync(fileNamePath, 'utf8') ;

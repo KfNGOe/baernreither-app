@@ -104,7 +104,7 @@ function entryContext(pos,source,sourceFile,annoFile) {
    if (sourceFile !== undefined) {      
       if(sourceFile.results.bindings.find((item, index, array) => {         
          index_hit = index ; 
-         return (startNr < posStr2Nr(item.pos.value)) && (posStr2Nr(item.pos.value) < endNr) ;      
+         return (startNr <= posStr2Nr(item.pos.value)) && (posStr2Nr(item.pos.value) <= endNr) ;      
       })) {
          context_arr[0] = contextBefore(index_hit,sourceFile) ;
          context_arr[1] = sourceFile.results.bindings[index_hit].cont.value ;         
@@ -328,6 +328,7 @@ function buildReg(jsonJs_reg_file,jsonJs_anno_file,textFull_files) {   //obj = r
             //build pid
             let pid = key_arr[0].pid ;
             let pid_name = '';
+            let pid_nr = '';
             if(pid.includes('geonames')) {
                pid_name = 'GN' ;
                pid_nr = pid.replace('https://www.geonames.org/','') ;
@@ -371,15 +372,14 @@ let textFull_files = {} ;
 //iterate over dipl files
 jsonFiles.forEach((file) => {   
    //read full text json files
-   if(!file.includes('_tmp.json')) {
-      let fileNamePath = 'data/json/text/full/' + file ;   
-      let json_in = fs.readFileSync(fileNamePath, 'utf8') ;
-      console.log('json data read: ', json_in.length, ' bytes') ;
-      let jsonJs_in_full = JSON.parse(json_in) ;   
-      //read full text to files
-      let fileName = file.replace('.json','') ;
-      textFull_files[fileName] = jsonJs_in_full ;   
-   }   
+   if(!file.endsWith('.json') || file.includes('_tmp.json')) return ;
+   let fileNamePath = 'data/json/text/full/' + file ;   
+   let json_in = fs.readFileSync(fileNamePath, 'utf8') ;
+   console.log('json data read: ', json_in.length, ' bytes') ;
+   let jsonJs_in_full = JSON.parse(json_in) ;   
+   //read full text to files
+   let fileName = file.replace('.json','') ;
+   textFull_files[fileName] = jsonJs_in_full ;   
 }) ;
 
 //get register
@@ -390,6 +390,8 @@ let jsonFiles_anno = fs.readdirSync('data/json/anno/anno_web/') ;
 //iterate over json file names
 jsonFiles.forEach((file) => {
    //choose ordinary register files
+   //skip non-json files (e.g. .gitkeep)
+   if (!file.endsWith('.json')) return ;
    //check if file is a directory
    let stats = fs.statSync('data/json/anno/register/' + file) ;
    if (!stats.isDirectory()) {      

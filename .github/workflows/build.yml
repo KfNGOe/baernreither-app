@@ -1,147 +1,127 @@
 name: Build project
+
+# main -> production site (gh-pages of this repo)
+# test -> test site (gh-pages of KfNGOe/baernreither-page)
 on:
   push:
-    paths:      
-      - "data/tei/text/**"
-      - "data/xlsx/**"
-      - "data/img/**"
-  #workflow_dispatch:
+    branches: [main, test]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:   # also used by baernreither-data when the sources change
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
+  group: build-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  build_pages:    
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build_pages:
+    if: github.ref_name == 'main' || github.ref_name == 'test'
     runs-on: ubuntu-latest
     steps:
-       - name: Perform Checkout
-         uses: actions/checkout@v4
-         with:
-           token: ${{ secrets.ACCESS_TOKEN }}
-       - name: Set up JDK 11
-         uses: actions/setup-java@v4
-         with:
-           java-version: "11"
-           distribution: "adopt"       
-       - id: files
-         uses: tj-actions/changed-files@v45
-       - name: Check node version
-         run: |
-           node -v        
-       - name: Set permissions
-         run: |
-           chmod +x *.sh        
-       - name: Install
-         run: |                    
-           ./install.sh
-       - name: Install jing
-         run: |
-           sudo apt-get update
-           sudo apt-get install -y jing
-       - name: Make dir
-         run: |
-           ./setup_dir.sh
-       - name: Start graphdb
-         run: |
-           ./gdb_start.sh &
-       - name: Wait for graphdb
-         run: |          
-           ./gdb_ping.sh
-         shell: bash
-       - name: Create repo
-         run: |          
-           ./gdb_createRepo.sh
-       - name: Get repo list
-         run: |          
-           ./gdb_getRepo.sh
-       - name: Convert texts
-         run: |
-           ./convert_texts.sh
-         env:
-           changes: ${{ steps.files.outputs.all_changed_files }}
-       - name: Build texts
-         run: |          
-           ./build_texts.sh
-       - name: Validate
-         run: |
-           ./validate.sh | tee validation_results.txt
-         continue-on-error: true
-       - name: Deploy texts with xmlId to data repo        
-         run: |
-           VALID=$(grep "Valid:" validation_results.txt | awk '{print $2}')
-           INVALID=$(grep "Invalid:" validation_results.txt | awk '{print $2}')
-           TOTAL=$(grep "Total:" validation_results.txt | awk '{print $2}')
-           # Get list of invalid files
-           INVALID_FILES=""
-           if [ -f "valid_files.txt" ]; then
-             for file in data/tei/text/*.xml; do
-               filename=$(basename "$file")
-               if ! grep -q "^${filename}$" valid_files.txt; then
-                 INVALID_FILES="${INVALID_FILES}${filename}, "
-               fi
-             done
-             INVALID_FILES=${INVALID_FILES%, }
-           fi
-           git clone https://github.com/KfNGOe/baernreither-data.git
-           mkdir -p baernreither-data/data/tei/tei_built
-           # Copy all files
-           if [ -d data/tei/text ] && [ -n "$(ls -A data/tei/text/*.xml 2>/dev/null)" ]; then
-             cp data/tei/text/*.xml baernreither-data/data/tei/tei_built/
-           fi           
-           cd baernreither-data
-           # Clean up files without xmlId
-           if [ -d data/tei/tei_toBuild ] && [ -n "$(ls -A data/tei/tei_toBuild/*.xml 2>/dev/null)" ]; then
-           rm data/tei/tei_toBuild/*.xml
-           fi
-           git config --global user.email "baernreither-data@github.io"
-           git config --global user.name "KfNGOe"
-           git status
-           git add ./data/tei/tei_built ./data/tei/tei_toBuild
-           if [ -n "$INVALID_FILES" ]; then
-             git commit -am "Deploy data to data repo [Validation: $VALID/$TOTAL valid, $INVALID invalid: $INVALID_FILES]" || echo "No changes to commit"
-           else
-             git commit -am "Deploy data to data repo [Validation: $VALID/$TOTAL valid, $INVALID invalid]" || echo "No changes to commit"
-           fi
-           if [ -z "$ACCESS_TOKEN" ]; then
-             echo "ACCESS_TOKEN secret is required to push to baernreither-data"
-             exit 1
-           fi
-           AUTH_HEADER=$(printf 'x-access-token:%s' "$ACCESS_TOKEN" | base64 -w0)
-           git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $AUTH_HEADER" push origin main
-         env:
-           ACCESS_TOKEN: ${{ secrets.ACCESS_TOKEN }}
-       - name: Build register
-         run: |          
-           ./build_register.sh
-       - name: Build search
-         run: |          
-           ./build_ssSearch_all.sh
-       - name: Build html
-         run: |          
-           ./build_html.sh
-       - name: Deploy html
-         run: |          
-           ./deploy_html.sh
-       - name: Redeploy to app repo
-         run: |
-           git config --global user.email "baernreither-app@github.io"
-           git config --global user.name "KfNGOe"
-           git status          
-           git add html/*.html html/css/ html/data/ html/fonts/ html/images/ html/js/ html/staticSearch/
-           git commit -m "Deploy data back to app repo" || echo "No changes to commit"
-      # - name: Deploy to GitHub Pages
-      #   id: deployment
-      #   uses: peaceiris/actions-gh-pages@v4
-      #   with:
-      #     github_token: ${{ secrets.GITHUB_TOKEN }}
-      #     publish_dir: ./html
-      #     publish_branch: gh-pages
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Checkout data
+        uses: actions/checkout@v4
+        with:
+          repository: KfNGOe/baernreither-data
+          token: ${{ secrets.ACCESS_TOKEN }}
+          path: data-repo
+
+      - name: Take over sources from data repo
+        run: |
+          shopt -s nullglob
+          rm -f data/tei/text/*.xml
+          mkdir -p data/tei/text data/xlsx data/img
+          cp data-repo/data/tei/tei_built/*.xml data/tei/text/
+          # new or changed texts replace the built version
+          for f in data-repo/data/tei/tei_toBuild/*.xml; do cp "$f" data/tei/text/; done
+          cp -r data-repo/data/xlsx/. data/xlsx/
+          if [ -d data-repo/data/img ]; then cp -r data-repo/data/img/. data/img/; fi
+
+      - name: Set up JDK 11
+        uses: actions/setup-java@v4
+        with:
+          java-version: "11"
+          distribution: "adopt"
+
+      - name: Set permissions
+        run: chmod +x *.sh
+
+      - name: Install
+        run: |
+          ./install.sh
+          sudo apt-get update
+          sudo apt-get install -y jing
+
+      - name: Make dir
+        run: ./setup_dir.sh
+
+      - name: Start graphdb
+        run: ./gdb_start.sh &
+
+      - name: Wait for graphdb
+        run: ./gdb_ping.sh
+        shell: bash
+
+      - name: Create repo
+        run: |
+          ./gdb_createRepo.sh
+          ./gdb_getRepo.sh
+
+      - name: Convert texts
+        run: ./convert_texts.sh
+
+      - name: Build texts
+        run: ./build_texts.sh
+
+      - name: Validate
+        run: ./validate.sh | tee validation_results.txt
+        continue-on-error: true
+
+      - name: Build register
+        run: ./build_register.sh
+
+      - name: Build search
+        run: ./build_ssSearch_all.sh
+
+      - name: Build html
+        run: |
+          ./build_html.sh
+          ./deploy_html.sh
+
+      - name: Publish production site
+        if: github.ref_name == 'main'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./html
+
+      - name: Publish test site
+        if: github.ref_name == 'test'
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          personal_token: ${{ secrets.ACCESS_TOKEN }}
+          external_repository: KfNGOe/baernreither-page
+          publish_dir: ./html
+          force_orphan: true
+
+      # only production may change the data repo
+      - name: Return texts with xml:id to data repo
+        if: github.ref_name == 'main'
+        run: |
+          shopt -s nullglob
+          SUMMARY=$(grep -E "^(Valid|Invalid|Total):" validation_results.txt | tr '\n' ' ')
+          mkdir -p data-repo/data/tei/tei_built
+          cp data/tei/text/*.xml data-repo/data/tei/tei_built/
+          rm -f data-repo/data/tei/tei_toBuild/*.xml
+          cd data-repo
+          git config user.email "baernreither-data@github.io"
+          git config user.name "KfNGOe"
+          git add -A data/tei/tei_built data/tei/tei_toBuild
+          git diff --cached --quiet && exit 0
+          git commit -m "Deploy data to data repo [Validation: $SUMMARY] [skip ci]"
+          git pull --rebase
+          git push

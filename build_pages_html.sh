@@ -28,6 +28,14 @@ echo "build synoptik.html"
 node assets/staticSrc/js/build_synoptik_html.js
 echo "build synoptik.html done"
 
+echo "build calendar events"
+node assets/staticSrc/js/build_calendar_events.js
+echo "build calendar events done"
+
+echo "build kalender.html"
+node assets/staticSrc/js/build_calendar_html.js
+echo "build kalender.html done"
+
 echo "build biographie.html"
 node assets/staticSrc/js/build_biographie_html.js
 echo "build biographie.html done"

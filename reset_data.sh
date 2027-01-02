@@ -1,45 +1,26 @@
 #!/bin/bash
 
-# Script to reset data directory with git operations
-# Remove XML and XLSX files, then restore from a specific commit
+# Script to remove data from folders to establish a clean state for building app
 
-echo "Disabling build workflow..."
-git mv .github/workflows/build.yml .github/workflows/build.yml.disabled
+echo "reset data for building app"
+rm -r data/json/anno/anno_web/*.json
+rm data/json/anno/register/*.json
+rm -r data/json/anno/register/tmp/*json
+rm -r data/json/text/all/*.json
+rm -r data/json/text/full/*.json
+rm -r data/json/text/mdata/*.json
 
-echo "Committing workflow disable..."
-git commit -m "disable build workflow"
+rm -r data/tei/anno/register/*.xml
 
-echo "Pushing changes to remote..."
-git push
+rm -r data/ttl/anno/anno_web/*.ttl
+rm -r data/ttl/anno/register/*.ttl
+rm -r data/ttl/text/all/*.ttl
+rm -r data/ttl/text/mdata/*.ttl
 
-echo "Removing XML files from data/tei/text/..."
-git rm data/tei/text/*.xml
+rm -r data/txt/anno/register/*.txt
+rm -r data/txt/text/all/*.txt
 
-echo "Removing XLSX files from data/xlsx/..."
-git rm data/xlsx/*.xlsx
+rm -r html/*
 
-echo "Committing removal of TEI and XLSX files..."
-git commit -m "remove tei + xlsx"
+echo "reset data for building app done \n"
 
-echo "Pushing changes to remote..."
-git push
-
-echo "Enabling build workflow..."
-git mv .github/workflows/build.yml.disabled .github/workflows/build.yml
-
-echo "Committing workflow re-enable..."
-git commit -m "enable build workflow"
-
-echo "Pushing changes to remote..."
-git push
-
-echo "Checking out data/* from commit 752b1dd..."
-git checkout 752b1dd -- data/*
-
-echo "Committing re-addition of TEI and XLSX files..."
-git commit -m "re-add tei + xlsx"
-
-echo "Pushing changes to remote..."
-git push
-
-echo "Data reset complete!"

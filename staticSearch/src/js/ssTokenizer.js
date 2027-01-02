@@ -148,7 +148,7 @@ let textFull_files = {} ;
 //iterate over dipl files
 jsonFiles.forEach((file) => {
     //exclude _tmp.json files
-    if (!file.includes('_tmp.json')) {
+    if (file.endsWith('.json') && !file.includes('_tmp.json')) {
         //read full text json files
         let fileNamePath = 'data/json/text/full/' + file ;   
         let json_in = fs.readFileSync(fileNamePath, 'utf8') ;

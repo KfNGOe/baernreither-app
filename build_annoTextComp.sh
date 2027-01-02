@@ -13,7 +13,7 @@ for file in $inputDir*.ttl; do
     if [[ "$file" = *"Bae_"*  ]]
     then
         echo "Found ttl: ${file}"
-        pathname=$(dirname "$file")/        
+        pathname=$(dirname "$file")/
         echo "ttl path: ${pathname}"
         name=$(basename "$file" .ttl)
         echo "ttl filename: ${name}"  #name of the file without extension
@@ -22,12 +22,21 @@ for file in $inputDir*.ttl; do
         echo "Starting ttl import to graphdb repo"
         #export pathName
         export pathName=$pathname
-        export name=$name                
+        export name=$name
         export ext_out='.ttl'
 				./gdb_importFile.sh
         fi
     fi
 done
+
+echo "precompute annoTextComp ttl"
+node assets/staticSrc/js/build_textComp_json2ttl.js
+
+echo "import precomputed annoTextComp ttl to graphdb"
+export pathName='data/ttl/anno/anno_web/'
+export name='annoTextComp_tmp'
+export ext_out='.ttl'
+./gdb_importFile.sh
 
 echo "build anno text compare ttl"
 export mime_type='text/turtle'
@@ -39,8 +48,10 @@ export file_out='annoTextComp'
 export ext_out='.ttl'
 ./gdb_queryRepo.sh
 
-echo "import ttl to graphdb"
-echo "Starting ttl import to graphdb repo"
+echo "remove annoTextComp_tmp ttl"
+rm -f ./data/ttl/anno/anno_web/annoTextComp_tmp.ttl
+
+echo "import annoTextComp ttl to graphdb"
 export pathName='data/ttl/anno/anno_web/'
 export name='annoTextComp'
 export ext_out='.ttl'

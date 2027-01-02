@@ -5,6 +5,7 @@ echo "convert xlsx to json"
 echo "convert xlsx to json done \n"
 
 echo "get geoname id's for places"
+export GN_USERNAME=rh1967
 ./build_gn.sh
 echo "get geoname id's for places done \n"
 

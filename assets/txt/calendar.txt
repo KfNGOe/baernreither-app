@@ -1,0 +1,14 @@
+<main>
+    <h1>Kalender</h1>
+    <div class="row mb-3">
+      <div class="col-12 d-flex align-items-center gap-2">
+        <label for="kalender-year-jump"><strong>Jahr:</strong></label>
+        <select id="kalender-year-jump" class="form-select form-select-sm" style="width: auto;"></select>
+      </div>
+    </div>
+    <div class="row">
+      <div class="col-12">
+        <div id="kalender-container"></div>
+      </div>
+    </div> <!-- /row -->
+</main>

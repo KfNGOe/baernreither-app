@@ -82,13 +82,15 @@ text_mdata_results.results.bindings.shift() ;
 jsonFiles = fs.readdirSync(path_in_json) ;
 //iterate over all files
 jsonFiles.forEach((file,index_file) => {
+    //skip non-json files (e.g. .gitkeep)
+    if (!file.endsWith('.json')) return ;
     //write file name to text data
     let text_mdata_result = text_mdata_temp ;
     text_mdata_result.fileName = file ;    
     //read json all file
     let fileNamePath = 'data/json/text/all/' + file ;   
     let json_in = fs.readFileSync(fileNamePath, 'utf8') ;
-    console.log('json data read: ', json_in.length, ' bytes') ;
+    console.log('json data read in ', file,': ', json_in.length, ' bytes') ;
     let text_all = JSON.parse(json_in) ;       
     //find title in text_all json    
     groupedByType = text_all.results.bindings.groupBy( item => {
